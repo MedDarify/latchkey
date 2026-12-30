@@ -1,0 +1,173 @@
+name: latchkey
+
+# The seven Go services share one image. SERVICE says which one starts.
+x-go: &go
+    image: latchkey-backend:${IMAGE_TAG:-latest}
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ ALL ]
+    security_opt: [ "no-new-privileges:true" ]
+    depends_on:
+        db: { condition: service_healthy }
+        kafka: { condition: service_healthy }
+    healthcheck:
+        test: [ "CMD", "latchkey", "check" ]
+        interval: 10s
+        timeout: 4s
+        retries: 6
+        start_period: 60s
+        start_interval: 1s
+x-env: &env
+    DATABASE_BASE: postgres://latchkey:${POSTGRES_PASSWORD}@db:5432/
+    KAFKA_BROKERS: kafka:19092
+    OTLP_ENDPOINT: ${OTLP_ENDPOINT-http://jaeger:4318}
+    SECRET: ${SECRET:?Run "node ci/env.mjs" first}
+    SAMPLE: ${SAMPLE:-true}
+    CLOCK_SECONDS: ${CLOCK_SECONDS:-20}
+
+services:
+    db:
+        image: postgres:17-alpine
+        restart: unless-stopped
+        environment:
+            POSTGRES_USER: latchkey
+            POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Run "node ci/env.mjs" first}
+        volumes:
+            - db:/var/lib/postgresql/data
+        configs: [ { source: databases, target: /docker-entrypoint-initdb.d/databases.sql } ]
+        ports: [ "127.0.0.1:${DB_PORT:-5440}:5432" ]
+        healthcheck:
+            test: [ "CMD-SHELL", "pg_isready -h 127.0.0.1 -U latchkey -d demand" ]
+            interval: 3s
+            timeout: 5s
+            retries: 20
+        security_opt: [ "no-new-privileges:true" ]
+
+    kafka:
+        image: apache/kafka:4.4.0
+        restart: unless-stopped
+        environment:
+            # "broker" keeps the events, "controller" manages the cluster. Here one server does both.
+            KAFKA_NODE_ID: 1
+            KAFKA_PROCESS_ROLES: broker,controller
+            KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+            KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+            # Two doors: kafka:19092 for the containers, localhost:9095 for programs on this computer.
+            KAFKA_LISTENERS: DOCKER://:19092,HOST://:9092,CONTROLLER://:9093
+            KAFKA_ADVERTISED_LISTENERS: DOCKER://kafka:19092,HOST://localhost:${KAFKA_PORT:-9095}
+            KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: DOCKER:PLAINTEXT,HOST:PLAINTEXT,CONTROLLER:PLAINTEXT
+            KAFKA_INTER_BROKER_LISTENER_NAME: DOCKER
+            KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+            KAFKA_OFFSETS_TOPIC_NUM_PARTITIONS: 10
+            KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+            KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+            KAFKA_SHARE_COORDINATOR_STATE_TOPIC_REPLICATION_FACTOR: 1
+            KAFKA_SHARE_COORDINATOR_STATE_TOPIC_MIN_ISR: 1
+            KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+            # The services make their topics, so a typing mistake never makes a new one.
+            KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+            KAFKA_LOG_DIRS: /var/lib/kafka/data
+            KAFKA_HEAP_OPTS: -Xms256m -Xmx384m
+        volumes: [ "kafka:/var/lib/kafka/data" ]
+        ports: [ "127.0.0.1:${KAFKA_PORT:-9095}:9092" ]
+        healthcheck:
+            test: [ "CMD-SHELL", "nc -z localhost 19092" ]
+            interval: 2s
+            timeout: 5s
+            retries: 40
+        security_opt: [ "no-new-privileges:true" ]
+
+    people:
+        <<: *go
+        build: ./backend
+        environment: { <<: *env, SERVICE: people, SAMPLE_PASSWORD: "${SAMPLE_PASSWORD:-latchkey-demo}" }
+    homes:
+        <<: *go
+        environment: { <<: *env, SERVICE: homes }
+    trips:
+        <<: *go
+        environment: { <<: *env, SERVICE: trips }
+    money:
+        <<: *go
+        environment: { <<: *env, SERVICE: money }
+    post:
+        <<: *go
+        environment: { <<: *env, SERVICE: post }
+    demand:
+        <<: *go
+        environment: { <<: *env, SERVICE: demand }
+
+    # The only service browsers can reach.
+    gateway:
+        <<: *go
+        depends_on:
+            people: { condition: service_healthy }
+            homes: { condition: service_healthy }
+            trips: { condition: service_healthy }
+            money: { condition: service_healthy }
+            post: { condition: service_healthy }
+            demand: { condition: service_healthy }
+        environment:
+            KAFKA_BROKERS: kafka:19092
+            OTLP_ENDPOINT: ${OTLP_ENDPOINT-http://jaeger:4318}
+            SECRET: ${SECRET}
+            SERVICE: gateway
+            VERSION: ${IMAGE_TAG:-latest}
+            COOKIE_SECURE: ${COOKIE_SECURE:-false}
+            TRACES_URL: http://localhost:${JAEGER_PORT:-16691}
+        ports: [ "127.0.0.1:${API_PORT:-5100}:5100" ]
+
+    # Next.js. It passes /api/* on to the gateway, so the browser sees one site.
+    web:
+        build:
+            context: ./frontend
+            args: { API_URL: "http://gateway:5100" }
+        image: latchkey-frontend:${IMAGE_TAG:-latest}
+        restart: unless-stopped
+        environment: { VERSION: "${IMAGE_TAG:-latest}" }
+        depends_on:
+            gateway: { condition: service_healthy }
+        ports: [ "127.0.0.1:${WEB_PORT:-3900}:3000" ]
+        healthcheck:
+            test: [ "CMD-SHELL", "wget -q --spider http://127.0.0.1:3000/icon.svg || exit 1" ]
+            interval: 5s
+            timeout: 5s
+            retries: 12
+            start_period: 10s
+        cap_drop: [ ALL ]
+        security_opt: [ "no-new-privileges:true" ]
+
+    # Shows the way of a request: gateway, service, Kafka, next service.
+    jaeger:
+        image: jaegertracing/jaeger:2.11.0
+        restart: unless-stopped
+        ports: [ "127.0.0.1:${JAEGER_PORT:-16691}:16686" ]
+        security_opt: [ "no-new-privileges:true" ]
+
+    # docker compose --profile tools up -d: look into the Kafka topics.
+    kafka-ui:
+        image: kafbat/kafka-ui:v1.5.1
+        profiles: [ tools ]
+        depends_on:
+            kafka: { condition: service_healthy }
+        environment:
+            KAFKA_CLUSTERS_0_NAME: latchkey
+            KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka:19092
+            JAVA_TOOL_OPTIONS: -Xmx256m
+        ports: [ "127.0.0.1:${KAFKA_UI_PORT:-8094}:8080" ]
+        security_opt: [ "no-new-privileges:true" ]
+
+volumes:
+    db:
+    kafka:
+
+configs:
+    # One database for each service. They never look into each other's tables.
+    databases:
+        content: |
+            CREATE DATABASE people;
+            CREATE DATABASE homes;
+            CREATE DATABASE trips;
+            CREATE DATABASE money;
+            CREATE DATABASE post;
+            CREATE DATABASE demand;

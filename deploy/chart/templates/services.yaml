@@ -1,0 +1,62 @@
+{{- range $name, $s := .Values.services }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  labels: { app: {{ $name }} }
+spec:
+  {{- if not $s.copies }}
+  replicas: 1
+  {{- end }}
+  revisionHistoryLimit: 3
+  selector: { matchLabels: { app: {{ $name }} } }
+  strategy: { rollingUpdate: { maxUnavailable: 0, maxSurge: 1 } }
+  template:
+    metadata:
+      labels: { app: {{ $name }}, part: {{ eq $name "gateway" | ternary "gateway" "service" }} }
+    spec:
+      {{- include "pod" 10001 | nindent 6 }}
+      terminationGracePeriodSeconds: 20
+      containers:
+        - name: {{ $name }}
+          image: {{ $.Values.image.registry }}/backend:{{ $.Values.image.tag }}
+          env:
+            - { name: SERVICE, value: {{ $name }} }
+            - { name: VERSION, value: {{ $.Values.image.tag | quote }} }
+            - { name: KAFKA_BROKERS, value: "kafka:9092" }
+            - { name: SECRET, valueFrom: { secretKeyRef: { name: {{ $.Values.secret }}, key: secret } } }
+            {{- if eq $name "gateway" }}
+            - { name: COOKIE_SECURE, value: {{ $.Values.secureCookies | quote }} }
+            {{- else }}
+            - { name: POSTGRES_PASSWORD, valueFrom: { secretKeyRef: { name: {{ $.Values.secret }}, key: postgres-password } } }
+            - { name: DATABASE_BASE, value: "postgres://latchkey:$(POSTGRES_PASSWORD)@db:5432/" }
+            - { name: SAMPLE, value: {{ $.Values.sample | quote }} }
+            - { name: CLOCK_SECONDS, value: {{ $.Values.clockSeconds | quote }} }
+            {{- end }}
+            {{- if eq $name "people" }}
+            - { name: SAMPLE_PASSWORD, valueFrom: { secretKeyRef: { name: {{ $.Values.secret }}, key: sample-password } } }
+            {{- end }}
+          ports: [{ name: http, containerPort: 5100 }]
+          # The first start makes the tables and the sample, so it may take a while.
+          startupProbe: { httpGet: { path: /healthz, port: http }, periodSeconds: 2, failureThreshold: 60 }
+          readinessProbe: { httpGet: { path: /readyz, port: http }, periodSeconds: 5, timeoutSeconds: 3 }
+          livenessProbe: { httpGet: { path: /healthz, port: http }, periodSeconds: 15, timeoutSeconds: 3 }
+          # A moment for the others to stop sending requests here.
+          lifecycle: { preStop: { sleep: { seconds: 3 } } }
+          resources:
+            requests: { cpu: 25m, memory: 48Mi }
+            limits: { memory: 256Mi }
+          securityContext:
+            {{- include "container" $ | nindent 12 }}
+---
+apiVersion: v1
+kind: Service
+metadata: { name: {{ $name }}, labels: { app: {{ $name }} } }
+spec:
+  selector: { app: {{ $name }} }
+  ports: [{ name: http, port: 5100, targetPort: http }]
+{{- with $s.copies }}
+{{ include "scale" (dict "name" $name "copies" .) }}
+{{- end }}
+{{- end }}

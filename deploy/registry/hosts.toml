@@ -1,0 +1,5 @@
+# Read by the cluster for images from registry.latchkey.local, a container beside it.
+server = "http://registry.latchkey.local"
+
+[host."http://registry.latchkey.local"]
+  capabilities = ["pull", "resolve"]

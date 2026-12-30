@@ -1,0 +1,4 @@
+*
+!tools
+!terraform/versions.tf
+!terraform/.terraform.lock.hcl

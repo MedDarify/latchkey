@@ -1,0 +1,4 @@
+# Straight from their own repositories, so a build does not need galaxy.ansible.com.
+collections:
+  - { name: "https://github.com/ansible-collections/community.docker.git", type: git, version: 5.4.2 }
+  - { name: "https://github.com/ansible-collections/community.general.git", type: git, version: 14.1.0 }

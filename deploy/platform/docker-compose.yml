@@ -1,0 +1,68 @@
+# What stands beside the cluster: a place for images, a place for the deployment files, and the pipeline.
+# deploy/run.sh starts it. All three are in the network of the cluster, so they reach each other by name.
+name: latchkey-platform
+
+services:
+    registry:
+        image: registry:3.1.5
+        container_name: latchkey-registry
+        restart: unless-stopped
+        environment: { REGISTRY_HTTP_ADDR: ":80", REGISTRY_STORAGE_DELETE_ENABLED: "true", OTEL_TRACES_EXPORTER: none }
+        volumes: [ "registry:/var/lib/registry" ]
+        ports: [ "127.0.0.1:${REGISTRY_PORT:-5101}:80" ]
+        networks: { cluster: { aliases: [ registry.latchkey.local ] } }
+
+    gitea:
+        image: gitea/gitea:29.0.0
+        container_name: latchkey-gitea
+        restart: unless-stopped
+        environment:
+            GITEA__server__ROOT_URL: http://localhost:${GITEA_PORT:-3901}/
+            GITEA__server__DISABLE_SSH: "true"
+            GITEA__database__DB_TYPE: sqlite3
+            GITEA__security__INSTALL_LOCK: "true"
+            GITEA__service__DISABLE_REGISTRATION: "true"
+            GITEA__actions__ENABLED: "false"
+            GITEA__log__LEVEL: warn
+        volumes: [ "gitea:/data" ]
+        ports: [ "127.0.0.1:${GITEA_PORT:-3901}:3000" ]
+        networks: [ cluster ]
+        healthcheck:
+            test: [ "CMD-SHELL", "curl -sf http://127.0.0.1:3000/api/healthz >/dev/null" ]
+            interval: 3s
+            retries: 30
+
+    jenkins:
+        build: ../../ci
+        image: latchkey-jenkins
+        container_name: latchkey-jenkins
+        restart: unless-stopped
+        environment:
+            JENKINS_USER: admin
+            JENKINS_PASSWORD: ${JENKINS_PASSWORD:?Run "node ci/env.mjs" first}
+            JENKINS_PORT: ${JENKINS_PORT:-8093}
+            GITEA_PASSWORD: ${GITEA_PASSWORD:?Run "node ci/env.mjs" first}
+            REGISTRY_PORT: ${REGISTRY_PORT:-5101}
+            SAMPLE_PASSWORD: ${SAMPLE_PASSWORD:-latchkey-demo}
+        # This computer only. Whoever controls this Jenkins controls Docker here.
+        ports: [ "127.0.0.1:${JENKINS_PORT:-8093}:8080" ]
+        volumes:
+            - jenkins:/var/jenkins_home
+            - ../..:/project:ro
+            - /var/run/docker.sock:/var/run/docker.sock
+        # The group that owns the Docker socket. 0 fits Docker Desktop, on Linux use:  stat -c %g /var/run/docker.sock
+        group_add: [ "${DOCKER_GID:-0}" ]
+        networks: [ cluster ]
+        healthcheck:
+            test: [ "CMD-SHELL", "curl -sf http://127.0.0.1:8080/login >/dev/null" ]
+            interval: 5s
+            timeout: 5s
+            retries: 40
+
+networks:
+    cluster: { name: kind, external: true }
+
+volumes:
+    registry:
+    gitea:
+    jenkins:

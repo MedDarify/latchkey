@@ -1,0 +1,168 @@
+# Makes or repairs everything. It looks first and changes only what is not right, so it can run again at any time.
+- name: Latchkey in a cluster on this computer
+  hosts: localhost
+  gather_facts: false
+  vars:
+    root: "{{ playbook_dir | dirname | dirname }}"
+    env: "{{ dict(lookup('ansible.builtin.file', root ~ '/.env').splitlines() | select('match', '^[A-Z_]+=') | map('split', '=', 1)) }}"
+    gitea: http://latchkey-gitea:3000/api/v1
+    jenkins: http://latchkey-jenkins:8080
+    build: false # -e build=true makes a new version, also when one runs already
+
+  tasks:
+    # ---- This computer ----
+    - name: Settings and secrets are there
+      ansible.builtin.command: docker run --rm -v {{ root }}:/app -w /app node:24-alpine node ci/env.mjs
+      register: settings
+      changed_when: "'ready' not in settings.stdout"
+
+    - name: Ask Docker how much memory it may use
+      ansible.builtin.command: docker info --format {% raw %}'{{ .MemTotal }}'{% endraw %}
+      register: memory
+      changed_when: false
+
+    - name: There is enough memory
+      ansible.builtin.assert:
+        that: memory.stdout | int > 6 * 1000 ** 3
+        fail_msg: The cluster needs 6 GB. Give Docker more memory in its settings.
+        quiet: true
+
+    # ---- Beside the cluster ----
+    - name: Registry, git server and Jenkins run
+      community.docker.docker_compose_v2:
+        project_src: "{{ root }}/deploy/platform"
+        env_files: ["{{ root }}/.env"]
+        build: policy
+        wait: true
+        wait_timeout: 300
+
+    - name: The git server has a user
+      ansible.builtin.command:
+        argv: [docker, exec, -u, git, latchkey-gitea, gitea, admin, user, create, --admin, --username, latchkey, --password, "{{ env.GITEA_PASSWORD }}", --email, latchkey@latchkey.test, --must-change-password=false]
+      register: user
+      changed_when: user.rc == 0
+      failed_when: user.rc != 0 and 'already exists' not in user.stdout ~ user.stderr
+      no_log: true
+
+    - name: The git server has the repository that Argo CD follows
+      ansible.builtin.uri:
+        url: "{{ gitea }}/user/repos"
+        method: POST
+        url_username: latchkey
+        url_password: "{{ env.GITEA_PASSWORD }}"
+        force_basic_auth: true
+        body_format: json
+        body: { name: deploy, description: What runs in the cluster, auto_init: true, default_branch: main }
+        status_code: [201, 409]
+      register: repository
+      changed_when: repository.status == 201
+
+    # ---- The cluster ----
+    - name: The cluster runs, if it was only stopped
+      ansible.builtin.command: docker start latchkey-control-plane
+      register: started
+      changed_when: false
+      failed_when: false
+
+    - name: Kubernetes is awake
+      ansible.builtin.command: docker exec -e KUBECONFIG=/etc/kubernetes/admin.conf latchkey-control-plane {{ awake_item }}
+      loop:
+        - kubectl get --raw /readyz
+        - kubectl wait --for=condition=Available apiservice --all --timeout=5s
+      loop_control: { loop_var: awake_item }
+      register: awake
+      until: awake.rc == 0
+      retries: 60
+      delay: 2
+      changed_when: false
+      when: started.rc == 0
+
+    - name: Kubernetes, its secrets and Argo CD are there (Terraform, a few minutes the first time)
+      community.general.terraform:
+        project_path: "{{ root }}/deploy/terraform"
+        force_init: true
+      environment:
+        TF_VAR_web_port: "{{ env.CLUSTER_WEB_PORT }}"
+        TF_VAR_argocd_port: "{{ env.ARGOCD_PORT }}"
+        TF_VAR_argocd_password: "{{ env.ARGOCD_PASSWORD }}"
+        TF_VAR_secrets: "{{ {'postgres-password': env.POSTGRES_PASSWORD, 'secret': env.SECRET, 'sample-password': env.SAMPLE_PASSWORD} | to_json }}"
+
+    # ---- The first version ----
+    - name: Look if there is a version in the repository
+      ansible.builtin.uri:
+        url: "{{ gitea }}/repos/latchkey/deploy/contents/chart/values.yaml"
+        status_code: [200, 404]
+      register: version
+
+    - name: Jenkins makes a version
+      when: version.status == 404 or build | bool
+      block:
+        - name: Ask Jenkins for a ticket
+          ansible.builtin.uri:
+            url: "{{ jenkins }}/crumbIssuer/api/json"
+            url_username: admin
+            url_password: "{{ env.JENKINS_PASSWORD }}"
+            force_basic_auth: true
+          register: crumb
+          retries: 20
+          delay: 3
+          until: crumb is succeeded
+
+        - name: Start the pipeline
+          ansible.builtin.uri:
+            url: "{{ jenkins }}/job/latchkey/buildWithParameters?DEPLOY=true"
+            method: POST
+            url_username: admin
+            url_password: "{{ env.JENKINS_PASSWORD }}"
+            force_basic_auth: true
+            headers: "{{ {crumb.json.crumbRequestField: crumb.json.crumb, 'Cookie': crumb.cookies_string} }}"
+            status_code: 201
+          register: queued
+          changed_when: true
+
+        - name: The pipeline has started
+          ansible.builtin.uri:
+            url: "{{ jenkins }}/queue/item/{{ queued.location | regex_search('item/([0-9]+)', '\\1') | first }}/api/json"
+            url_username: admin
+            url_password: "{{ env.JENKINS_PASSWORD }}"
+            force_basic_auth: true
+          register: build_item
+          retries: 60
+          delay: 2
+          until: build_item.json.executable is defined
+
+        - name: The pipeline is done (see http://localhost:{{ env.JENKINS_PORT }}/job/latchkey/{{ build_item.json.executable.number }}/console)
+          ansible.builtin.uri:
+            url: "{{ jenkins }}/job/latchkey/{{ build_item.json.executable.number }}/api/json?tree=inProgress,result"
+            url_username: admin
+            url_password: "{{ env.JENKINS_PASSWORD }}"
+            force_basic_auth: true
+          register: run
+          retries: 240
+          delay: 10
+          until: not run.json.inProgress
+
+        - name: The pipeline went well
+          ansible.builtin.assert:
+            that: run.json.result == 'SUCCESS'
+            fail_msg: "A stage failed. Look at http://localhost:{{ env.JENKINS_PORT }}/job/latchkey/{{ build_item.json.executable.number }}/console"
+            quiet: true
+
+    # ---- A last look ----
+    - name: Argo CD says that the cluster is the same as the repository, and well
+      ansible.builtin.command: kubectl -n argocd wait application/latchkey --for=jsonpath={.status.{{ item }} --timeout=600s
+      loop: ["sync.status}=Synced", "health.status}=Healthy"]
+      changed_when: false
+
+    - name: Use the site like a guest
+      ansible.builtin.shell: docker run --rm -i --network kind -e SAMPLE_PASSWORD -e SITE=http://latchkey-control-plane:30390 node:24-alpine node --input-type=module - < {{ root }}/ci/smoke.mjs
+      environment: { SAMPLE_PASSWORD: "{{ env.SAMPLE_PASSWORD }}" }
+      changed_when: false
+
+    - name: Where everything is
+      ansible.builtin.debug:
+        msg:
+          - "Latchkey   http://localhost:{{ env.CLUSTER_WEB_PORT }}"
+          - "Argo CD    http://localhost:{{ env.ARGOCD_PORT }}   admin, ARGOCD_PASSWORD in .env"
+          - "Jenkins    http://localhost:{{ env.JENKINS_PORT }}   admin, JENKINS_PASSWORD in .env"
+          - "Git        http://localhost:{{ env.GITEA_PORT }}   latchkey, GITEA_PASSWORD in .env"

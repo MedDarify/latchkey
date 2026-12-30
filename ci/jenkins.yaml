@@ -1,0 +1,45 @@
+# Read by the Configuration as Code plugin on every start.
+jenkins:
+  systemMessage: "Latchkey pipeline. Open the job “latchkey” and press Build with Parameters."
+  numExecutors: 1
+  securityRealm:
+    local:
+      allowsSignup: false
+      users:
+        - id: "${JENKINS_USER}"
+          password: "${JENKINS_PASSWORD}"
+  authorizationStrategy:
+    loggedInUsersCanDoAnything:
+      allowAnonymousRead: false
+
+credentials:
+  system:
+    domainCredentials:
+      - credentials:
+          - usernamePassword:
+              scope: GLOBAL
+              id: "deploy-repository"
+              description: "The git repository that Argo CD follows"
+              username: "latchkey"
+              password: "${GITEA_PASSWORD}"
+
+unclassified:
+  location:
+    url: "http://localhost:${JENKINS_PORT}/"
+
+jobs:
+  - script: |
+      pipelineJob('latchkey') {
+        description('Checks and builds the folder on this computer, also what is not committed yet. With DEPLOY it goes to the cluster through git and Argo CD.')
+        parameters {
+          booleanParam('DEPLOY', false, 'Also bring the new version to the cluster.')
+        }
+        logRotator { numToKeep(20) }
+        definition {
+          cps {
+            // The Jenkinsfile is read again for every build, so a change to it counts at once.
+            script("def file = node { readFile('/project/Jenkinsfile') }\nevaluate(file)")
+            sandbox()
+          }
+        }
+      }

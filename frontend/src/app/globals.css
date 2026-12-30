@@ -1,0 +1,275 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
+@import "maplibre-gl/dist/maplibre-gl.css";
+@custom-variant dark (&:where(.dark, .dark *));
+
+/*
+ * A street of doors. The page is a plain wall, white by day and garden green by night, so the photos carry the colour.
+ * Zellige green is for things to press. Brass is for the key, and for nothing else.
+ */
+:root {
+  --page: #ffffff;
+  --sheet: #ffffff;
+  --panel: #f2f6f4;
+  --well: #e4ece8;
+  --ink: #0d2b22;
+  --soft: #566b63;
+  --line: rgb(13 43 34 / 0.13);
+  --zellige: #00704d;
+  --zellige-on: #ffffff;
+  --zellige-soft: #dff1e9;
+  --zellige-ink: #00553b;
+  --brass: #96690f;
+  --brass-lit: #d9a441;
+  --brass-soft: #f8efdb;
+  --bad: #b3321f;
+  --bad-soft: #fbe7e3;
+  --shade: 0 18px 50px -18px rgb(13 43 34 / 0.28);
+  /* Charts: checked for colour blindness on both backgrounds. */
+  --chart-1: #00704d;
+  --chart-2: #bd7a12;
+  --chart-3: #7d9f92;
+  color-scheme: light;
+}
+.dark {
+  --page: #0a1c16;
+  --sheet: #11271f;
+  --panel: #143027;
+  --well: #1e4134;
+  --ink: #e9f4ef;
+  --soft: #a2bbb0;
+  --line: rgb(233 244 239 / 0.14);
+  --zellige: #4cc392;
+  --zellige-on: #05231a;
+  --zellige-soft: #174534;
+  --zellige-ink: #93e2c0;
+  --brass: #e3b65f;
+  --brass-lit: #e3b65f;
+  --brass-soft: #3a2f14;
+  --bad: #ff9583;
+  --bad-soft: #46211b;
+  --shade: 0 18px 50px -14px rgb(0 0 0 / 0.6);
+  --chart-1: #45c193;
+  --chart-2: #d99a3c;
+  --chart-3: #527267;
+  color-scheme: dark;
+}
+:root,
+.dark {
+  --background: var(--page);
+  --foreground: var(--ink);
+  --card: var(--sheet);
+  --card-foreground: var(--ink);
+  --popover: var(--sheet);
+  --popover-foreground: var(--ink);
+  --primary: var(--zellige);
+  --primary-foreground: var(--zellige-on);
+  --secondary: var(--panel);
+  --secondary-foreground: var(--ink);
+  --muted: var(--panel);
+  --muted-foreground: var(--soft);
+  --accent: var(--panel);
+  --accent-foreground: var(--ink);
+  --destructive: var(--bad);
+  --border: var(--line);
+  --input: var(--line);
+  --ring: var(--zellige);
+  --radius: 0.75rem;
+}
+
+@theme inline {
+  --font-sans: var(--font-readex);
+  --color-page: var(--page);
+  --color-sheet: var(--sheet);
+  --color-panel: var(--panel);
+  --color-well: var(--well);
+  --color-ink: var(--ink);
+  --color-soft: var(--soft);
+  --color-line: var(--line);
+  --color-zellige: var(--zellige);
+  --color-zellige-on: var(--zellige-on);
+  --color-zellige-soft: var(--zellige-soft);
+  --color-zellige-ink: var(--zellige-ink);
+  --color-brass: var(--brass);
+  --color-brass-lit: var(--brass-lit);
+  --color-brass-soft: var(--brass-soft);
+  --color-bad: var(--bad);
+  --color-bad-soft: var(--bad-soft);
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --radius-sm: 6px;
+  --radius-md: 9px;
+  --radius-lg: 12px;
+  --radius-xl: 16px;
+  --radius-2xl: 20px;
+  --radius-3xl: 28px;
+  --shadow-lift: var(--shade);
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  html {
+    scroll-padding-top: 6rem;
+  }
+  body {
+    @apply bg-page text-ink antialiased;
+    font-weight: 350;
+    line-height: 1.55;
+    font-size: 0.96875rem;
+  }
+  h1,
+  h2,
+  h3 {
+    text-wrap: balance;
+    font-weight: 550;
+    letter-spacing: -0.022em;
+    line-height: 1.18;
+  }
+  strong,
+  b {
+    font-weight: 550;
+  }
+  p {
+    text-wrap: pretty;
+  }
+  button:not(:disabled),
+  [role="button"]:not(:disabled) {
+    cursor: pointer;
+  }
+  ::selection {
+    background: var(--zellige-soft);
+    color: var(--zellige-ink);
+  }
+}
+
+@utility wrap {
+  margin-inline: auto;
+  width: 100%;
+  max-width: 84rem;
+  padding-inline: clamp(1.1rem, 4vw, 3rem);
+}
+@utility box {
+  background: var(--sheet);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-2xl);
+}
+@utility figure {
+  font-variant-numeric: tabular-nums;
+}
+@utility ring-focus {
+  outline: none;
+  &:focus-visible {
+    outline: 2.5px solid var(--zellige);
+    outline-offset: 2px;
+  }
+}
+@utility quiet-scroll {
+  scrollbar-width: none;
+}
+/* The shape of every door in the project. #arch is drawn once in the layout. */
+@utility arch {
+  clip-path: url(#arch);
+}
+
+/* Two leaves that open to the inside. */
+.door-leaf {
+  position: absolute;
+  inset-block: 0;
+  width: 50.4%;
+  backface-visibility: hidden;
+  transition: transform 1.1s cubic-bezier(0.3, 0.05, 0.15, 1);
+  transition-delay: var(--wait, 0ms);
+}
+.door-leaf::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: #04120d;
+  opacity: 0;
+  transition: opacity 1.1s;
+  transition-delay: inherit;
+}
+.door-left {
+  left: 0;
+  transform-origin: left;
+}
+.door-right {
+  right: 0;
+  transform-origin: right;
+}
+[data-open="true"] > .door-left {
+  transform: rotateY(76deg);
+}
+[data-open="true"] > .door-right {
+  transform: rotateY(-76deg);
+}
+[data-open="true"] > .door-leaf::after {
+  opacity: 0.42;
+}
+.door-room {
+  transform: scale(1.14);
+  transition: transform 1.6s cubic-bezier(0.2, 0.6, 0.2, 1);
+  transition-delay: var(--wait, 0ms);
+}
+[data-open="true"] > .door-room {
+  transform: scale(1);
+}
+
+/* Pins on the map */
+.pin {
+  border-radius: 999px;
+  background: var(--sheet);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  box-shadow: 0 3px 12px rgb(4 18 13 / 0.22);
+  font-weight: 550;
+  font-size: 13px;
+  padding: 5px 11px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.pin[data-on="true"] {
+  background: var(--zellige);
+  color: var(--zellige-on);
+  z-index: 3;
+}
+.maplibregl-ctrl-attrib {
+  font-size: 10px;
+}
+.dark .maplibregl-ctrl-group,
+.dark .maplibregl-ctrl-attrib {
+  filter: invert(0.88) hue-rotate(150deg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    transition-delay: 0ms !important;
+  }
+}
