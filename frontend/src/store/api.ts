@@ -24,6 +24,7 @@ function problemOf(e: FetchBaseQueryError): Problem {
         ...(typeof data.field === "string" &&
           data.field && { field: data.field }),
       };
+      
     return {
       status: e.status,
       message:
